@@ -1,0 +1,16 @@
+# Large dataset files
+data/*.txt
+data/*.txt.gz
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Environment
+.env
+.venv/
+venv/
