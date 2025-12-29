@@ -2,6 +2,7 @@ import os
 import regex
 from collections import Counter
 from typing import BinaryIO, Iterable, Iterator
+from tqdm import tqdm
 
 # GPT-2 style pre-tokenization pattern
 GPT2_PAT = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
@@ -196,6 +197,17 @@ def train_bpe(
         splits[split] = splits.get(split, 0) + count
     
     # This is the core BPE algorithm that iteratively merges the most frequent pairs
+    num_merges_needed = vocab_size - len(vocab)
+    
+    # Calculate total bytes for throughput tracking
+    total_bytes = sum(len(b''.join(split)) * count for split, count in splits.items())
+    bytes_per_merge = total_bytes / num_merges_needed if num_merges_needed > 0 else 0
+    bytes_processed = 0
+    
+    pbar = tqdm(total=num_merges_needed, desc="BPE Merges", unit="merge")
+    import time as time_module
+    start_merge_time = time_module.time()
+    
     while len(vocab) < vocab_size:
         # Count adjacent pairs across all splits
         pair_freq: dict[tuple[bytes, bytes], int] = {}
@@ -221,6 +233,17 @@ def train_bpe(
         vocab[idx] = merged_token
         idx += 1
         
+        # Update progress with bytes/sec
+        bytes_processed += bytes_per_merge
+        elapsed = time_module.time() - start_merge_time
+        bytes_per_sec = bytes_processed / elapsed if elapsed > 0 else 0
+        pbar.update(1)
+        pbar.set_postfix({
+            "vocab": len(vocab), 
+            "MB/s": f"{bytes_per_sec / 1e6:.1f}",
+            "token": merged_token[:10]
+        })
+        
         # Apply the merge to all splits
         new_splits: dict[tuple[bytes, ...], int] = {}
         for split, count in splits.items():
@@ -237,9 +260,8 @@ def train_bpe(
             new_splits[new_split_tuple] = new_splits.get(new_split_tuple, 0) + count
         
         splits = new_splits
-        
-
     
+    pbar.close()
     return vocab, merges
 
 
@@ -247,13 +269,16 @@ if __name__ == "__main__":
     import pickle
     import time
     
-    input_path = "../data/TinyStoriesV2-GPT4-train.txt"
-    output_dir = "../data"
+    # Use script-relative paths
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.dirname(script_dir)
+    input_path = os.path.join(project_root, "data", "TinyStoriesV2-GPT4-train.txt")
+    output_dir = os.path.join(project_root, "data")
     special_token = "<" + "|endoftext|" + ">"
     
     print("Training BPE tokenizer...")
     start_time = time.time()
-    vocab, merges = train_bpe(input_path, 30000, [special_token])
+    vocab, merges = train_bpe(input_path, 10000, [special_token])
     elapsed = time.time() - start_time
     print(f"Training completed in {elapsed:.2f} seconds")
     print(f"Vocab size: {len(vocab)}, Merges: {len(merges)}")
